@@ -111,7 +111,7 @@ jobs:
                   }
                   s.append("\n=== LOGCAT ===\n");
                   try {
-                      Process p = Runtime.getRuntime().exec(new String[] {"logcat", "-d", "-v", "time", "-t", "600"});
+                      java.lang.Process p = Runtime.getRuntime().exec(new String[] {"logcat", "-d", "-v", "time", "-t", "600"});
                       BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
                       for (String line; (line = r.readLine()) != null; ) s.append(line).append('\n');
                   } catch (IOException e) {
