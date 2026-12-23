@@ -1,0 +1,78 @@
+name: WordCraft ARMv7 APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Ambil kode (PR 4135, commit dikunci)
+        run: |
+          git clone https://github.com/storytold/wordcraft.git src
+          cd src
+          git fetch origin pull/4135/head
+          git checkout cab08c7
+          git clone https://github.com/storytold/craft-i18n.git ../i18n
+          git -C ../i18n checkout "$(head -n1 craft-i18n.rev)"
+
+      - name: Sesuaikan untuk itel Pad 1
+        working-directory: src/apps/wordcraft-android
+        run: |
+          python3 - <<'PY'
+          p = 'android/app/build.gradle'
+          s = open(p).read()
+          assert "'arm64-v8a'" in s
+          open(p, 'w').write(s.replace("'arm64-v8a'", "'armeabi-v7a'"))
+
+          p = 'src/lib.rs'
+          s = open(p).read()
+          mark = 'android_app: Some(app),'
+          assert mark in s
+          s = s.replace(mark, mark + '\n        wgpu_options: gpu_options(),')
+          s += '''
+          /// Minta batas GPU sesuai kemampuan perangkat (PowerVR GE8322: tekstur maks 4096).
+          fn gpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
+              let mut config = eframe::egui_wgpu::WgpuConfiguration::default();
+              if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut config.wgpu_setup {
+                  create.device_descriptor = std::sync::Arc::new(|adapter| eframe::wgpu::DeviceDescriptor {
+                      label: Some("wordcraft"),
+                      required_limits: adapter.limits(),
+                      memory_hints: eframe::wgpu::MemoryHints::MemoryUsage,
+                      ..Default::default()
+                  });
+              }
+              config
+          }
+          '''
+          open(p, 'w').write(s)
+          PY
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Pasang Rust ARMv7
+        run: |
+          rustup update stable
+          rustup default stable
+          rustup target add armv7-linux-androideabi
+          cargo install cargo-ndk --locked
+
+      - name: Build library
+        working-directory: src
+        env:
+          CRAFT_I18N_DIR: ${{ github.workspace }}/i18n
+        run: cargo ndk -t armeabi-v7a --platform 31 -o apps/wordcraft-android/jniLibs build --release -p wordcraft-android
+
+      - name: Build APK
+        working-directory: src/apps/wordcraft-android/android
+        run: chmod +x gradlew && ./gradlew assembleRelease
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wordcraft-armv7
+          path: src/apps/wordcraft-android/android/app/build/outputs/apk/release/*.apk
