@@ -50,6 +50,101 @@ jobs:
           open(p, 'w').write(s)
           PY
 
+      - name: Tambah layar log diagnostik
+        working-directory: src/apps/wordcraft-android
+        run: |
+          cat > android/app/src/main/java/ai/storyteller/wordcraft/LogActivity.java <<'JAVA'
+          package ai.storyteller.wordcraft;
+
+          import android.app.*;
+          import android.content.*;
+          import android.os.*;
+          import android.widget.*;
+          import java.io.*;
+
+          public class LogActivity extends Activity {
+              private TextView view;
+              private String report = "";
+
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setFitsSystemWindows(true);
+                  LinearLayout bar = new LinearLayout(this);
+                  button(bar, "Jalankan WordCraft", () -> startActivity(new Intent(this, MainActivity.class)));
+                  button(bar, "Refresh Log", this::refresh);
+                  button(bar, "Salin Log", () -> {
+                      String t = report.length() > 60000 ? report.substring(0, 3000) + "\n...\n" + report.substring(report.length() - 57000) : report;
+                      getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("log", t));
+                      Toast.makeText(this, "Log disalin", Toast.LENGTH_SHORT).show();
+                  });
+                  root.addView(bar);
+                  view = new TextView(this);
+                  view.setTextSize(11);
+                  view.setTextIsSelectable(true);
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.addView(view);
+                  root.addView(scroll);
+                  setContentView(root);
+              }
+
+              @Override protected void onResume() { super.onResume(); refresh(); }
+
+              private void button(LinearLayout bar, String text, Runnable action) {
+                  Button btn = new Button(this);
+                  btn.setText(text);
+                  btn.setOnClickListener(v -> action.run());
+                  bar.addView(btn, new LinearLayout.LayoutParams(0, -2, 1));
+              }
+
+              private void refresh() {
+                  StringBuilder s = new StringBuilder("=== PERANGKAT ===\n");
+                  s.append(Build.MODEL).append(" Android ").append(Build.VERSION.RELEASE)
+                   .append("\nABI: ").append(String.join(", ", Build.SUPPORTED_ABIS))
+                   .append("\nLib: ").append(getApplicationInfo().nativeLibraryDir).append("\n");
+                  String[] libs = new File(getApplicationInfo().nativeLibraryDir).list();
+                  s.append("Isi lib: ").append(libs == null ? "-" : String.join(", ", libs)).append("\n\n=== ALASAN KELUAR ===\n");
+                  for (ApplicationExitInfo e : getSystemService(ActivityManager.class).getHistoricalProcessExitReasons(null, 0, 8)) {
+                      s.append(e.getProcessName()).append(" reason=").append(e.getReason())
+                       .append(" status=").append(e.getStatus()).append(" ").append(e.getDescription()).append("\n");
+                  }
+                  s.append("\n=== LOGCAT ===\n");
+                  try {
+                      Process p = Runtime.getRuntime().exec(new String[] {"logcat", "-d", "-v", "time", "-t", "600"});
+                      BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
+                      for (String line; (line = r.readLine()) != null; ) s.append(line).append('\n');
+                  } catch (IOException e) {
+                      s.append(e);
+                  }
+                  report = s.toString();
+                  view.setText(report);
+              }
+          }
+          JAVA
+          python3 - <<'PY'
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p).read()
+          activity = """    <activity android:name="ai.storyteller.wordcraft.LogActivity" android:label="WordCraft Log"
+                      android:process=":log" android:exported="true"
+                      android:theme="@android:style/Theme.Material.NoActionBar">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>"""
+          assert '</application>' in s
+          open(p, 'w').write(s.replace('</application>', activity))
+
+          p = 'src/lib.rs'
+          s = open(p).read()
+          mark = 'log::info!("wordcraft-android: starting'
+          assert mark in s
+          s = s.replace(mark, 'std::panic::set_hook(Box::new(|info| log::error!("PANIC: {info}")));\n    ' + mark)
+          open(p, 'w').write(s)
+          PY
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
